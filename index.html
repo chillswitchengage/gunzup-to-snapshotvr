@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GunzUp → SnapshotVR</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#15171a; --panel:#1f2226; --line:#33373d; --text:#e8e8e8; --dim:#9aa0a6; --accent:#0095da; --warn:#ffb020; --bad:#ff5d5d; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 "Segoe UI", system-ui, sans-serif; height:100vh; display:flex; flex-direction:column; }
+  header { padding:10px 14px; background:var(--panel); border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0 8px 0 0; white-space:nowrap; }
+  header h1 span { color:var(--accent); }
+  input[type=text] { background:#111; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 10px; font:inherit; }
+  label.btn.primary-btn { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  label.btn.primary-btn:hover { background:#00a8f5; }
+  body.dragover #stage { outline:3px dashed var(--accent); outline-offset:-10px; }
+  button, select, label.btn { background:#2b3036; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 12px; font:inherit; cursor:pointer; }
+  button:hover, label.btn:hover { background:#353b42; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button.primary:hover { background:#00a8f5; }
+  button:disabled { opacity:.45; cursor:default; }
+  #status { padding:6px 14px; font-size:13px; color:var(--dim); border-bottom:1px solid var(--line); min-height:30px; }
+  #status.err { color:var(--bad); } #status.warn { color:var(--warn); } #status.ok { color:#7ddc8a; }
+  main { flex:1; display:flex; min-height:0; }
+  #stage { flex:1; position:relative; min-width:0; }
+  #cv { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  #empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; color:var(--dim); padding:30px; pointer-events:none; }
+  #empty div { max-width:560px; }
+  #empty b { color:var(--text); }
+  aside { width:290px; background:var(--panel); border-left:1px solid var(--line); padding:12px; overflow-y:auto; display:flex; flex-direction:column; gap:14px; }
+  aside h3 { margin:0 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .row > * { flex:1; }
+  .row.tight > * { flex:0 0 auto; }
+  .muted { color:var(--dim); font-size:12px; }
+  kbd { background:#111; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 5px; font-size:11px; }
+  #counts { font-size:12px; color:var(--dim); columns:2; }
+  #sel[hidden] { display:none; }
+  input[type=range] { width:100%; }
+  input[type=number] { width:70px; background:#111; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px; font:inherit; }
+</style>
+</head>
+<body>
+<header>
+  <h1>GunzUp <span>→</span> SnapshotVR</h1>
+  <label class="btn primary-btn" title="Choose GunzUp's top-down render saved on your computer">Open image…<input id="file" type="file" accept="image/*,.jpg,.jpeg,.jfif,.png,.webp" hidden></label>
+  <span class="muted">or drag the picture here, or copy it on GunzUp and press Ctrl+V</span>
+</header>
+<div id="status">Open GunzUp's top-down picture to start.</div>
+<main>
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="empty"><div>
+      <p><b>1.</b> On the GunzUp event page, use the arrows under the big picture to find the top-down render: the white one with the 150 × 120 ft grid. Click it, then click <b>Download</b> so it opens in its own tab. Right-click the picture → <b>Save image as…</b> (or <b>Copy image</b>, then press Ctrl+V here).</p>
+      <p><b>2.</b> Press <b>Open image…</b> (or drag the picture here). The app places SnapshotVR bunkers on it. Fix anything it got wrong.</p>
+      <p><b>3.</b> Press <b>Export .json</b>, then use <b>Import</b> in the SnapshotVR field editor.</p>
+    </div></div>
+  </div>
+  <aside>
+    <section>
+      <h3>Export</h3>
+      <div class="row"><input id="name" type="text" placeholder="Layout name"></div>
+      <div class="row" style="margin-top:6px">
+        <select id="tileset" title="SnapshotVR bunker set">
+          <option value="AIR_NXL">Airball NXL</option>
+          <option value="AIR_VRML">Airball VRML</option>
+          <option value="ORIGINAL">Original</option>
+        </select>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <button id="export" class="primary" disabled>Export .json</button>
+        <button id="copy" disabled title="Copy the JSON to the clipboard">Copy</button>
+      </div>
+    </section>
+
+    <section id="sel" hidden>
+      <h3>Selected bunker</h3>
+      <div class="row"><select id="selType"></select></div>
+      <div class="row tight" style="margin-top:6px">
+        <button id="rotL" title="Rotate -15° (Shift+R)">⟲ 15°</button>
+        <input id="selRot" type="number" step="15" min="0" max="345">
+        <button id="rotR" title="Rotate +15° (R)">⟳ 15°</button>
+        <button id="del" title="Delete (Del)">Delete</button>
+      </div>
+      <p class="muted" id="selPos"></p>
+    </section>
+
+    <section>
+      <h3>Add bunker</h3>
+      <div class="row"><select id="addType"><option value="">— choose, then click the field —</option></select></div>
+    </section>
+
+    <section>
+      <h3>Symmetry</h3>
+      <p class="muted" style="margin:0 0 6px">Paintball layouts are mirror images across the 75 ft line. Fix one half, then copy it over.</p>
+      <div class="row">
+        <button id="mirL" disabled title="Replace the right half with a mirror of the left half">Left → Right</button>
+        <button id="mirR" disabled title="Replace the left half with a mirror of the right half">Right → Left</button>
+      </div>
+    </section>
+
+    <section>
+      <h3>View</h3>
+      <label class="muted">Render opacity</label>
+      <input id="opacity" type="range" min="0" max="100" value="70">
+      <label class="muted"><input id="labels" type="checkbox" checked> Show names</label>
+    </section>
+
+    <section>
+      <h3>Bunkers (<span id="total">0</span>)</h3>
+      <div id="counts"></div>
+    </section>
+
+    <section class="muted">
+      Click a bunker to select · drag to move · <kbd>R</kbd>/<kbd>Shift+R</kbd> rotate ·
+      <kbd>Del</kbd> delete · arrows nudge 1 ft · <kbd>Ctrl+D</kbd> duplicate · <kbd>Ctrl+Z</kbd> undo · <kbd>Esc</kbd> deselect
+    </section>
+  </aside>
+</main>
+
+<script>
+// GunzUp top-down render -> bunker list (SnapshotVR editor coordinates).
+// Pure functions; works in the browser and in node (module.exports at bottom).
+(function (root) {
+  'use strict';
+
+  // ---------- 1. Grid calibration ----------
+  // GunzUp's overhead render draws a light-gray grid every 10 ft over a 150 x 120 ft field.
+  function isGridPx(r, g, b) {
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    return mx - mn < 22 && mx > 150 && mx < 232;
+  }
+  function isLightPx(r, g, b) {
+    return r > 225 && g > 225 && b > 225;
+  }
+
+  // Score each column/row for "thin gray line on a light background".
+  function lineProfiles(px, w, h) {
+    var col = new Float32Array(w), row = new Float32Array(h);
+    var light = new Uint8Array(w * h), grid = new Uint8Array(w * h);
+    for (var i = 0, p = 0; i < w * h; i++, p += 4) {
+      var r = px[p], g = px[p + 1], b = px[p + 2];
+      if (isLightPx(r, g, b)) light[i] = 1;
+      else if (isGridPx(r, g, b)) grid[i] = 1;
+    }
+    var d = Math.max(2, Math.round(w / 400));
+    for (var y = d; y < h - d; y++) {
+      for (var x = d; x < w - d; x++) {
+        var i2 = y * w + x;
+        if (!grid[i2]) continue;
+        if (light[i2 - d] && light[i2 + d]) col[x]++;          // vertical line pixel
+        if (light[i2 - d * w] && light[i2 + d * w]) row[y]++;  // horizontal line pixel
+      }
+    }
+    return { col: col, row: row };
+  }
+
+  // Find spacing s and offset o so that o + k*s (k = 0..n) hits the most line pixels.
+  function fitComb(prof, n, minS, maxS) {
+    var L = prof.length, best = { score: -1, s: 0, o: 0 };
+    for (var s = minS; s <= maxS; s += 0.25) {
+      var r = Math.max(1, Math.round(s * 0.03));
+      // windowed max so slightly uneven line spacing (resampled images) still matches
+      var wm = new Float32Array(L);
+      for (var i = 0; i < L; i++) {
+        var v = 0;
+        for (var j = Math.max(0, i - r); j <= Math.min(L - 1, i + r); j++) if (prof[j] > v) v = prof[j];
+        wm[i] = v;
+      }
+      for (var o = 1; o + n * s < L - 1; o++) {
+        var sc = 0;
+        for (var k = 0; k <= n; k++) sc += wm[Math.round(o + k * s)];
+        // the grid stops at the field edge: penalise lines just outside it
+        var before = Math.round(o - s), after = Math.round(o + (n + 1) * s);
+        if (before >= 0) sc -= 1.5 * wm[before];
+        if (after < L) sc -= 1.5 * wm[after];
+        if (sc > best.score) best = { score: sc, s: s, o: o, wm: wm };
+      }
+    }
+    // how many of the expected lines are actually present
+    if (best.wm) {
+      var vals = [], k2, hits = 0;
+      for (k2 = 0; k2 <= n; k2++) vals.push(best.wm[Math.round(best.o + k2 * best.s)]);
+      var med = vals.slice().sort(function (a, b) { return a - b; })[Math.floor(vals.length / 2)];
+      for (k2 = 0; k2 <= n; k2++) if (vals[k2] > 0.2 * med && vals[k2] > 3) hits++;
+      best.hits = hits; delete best.wm;
+    }
+    return best;
+  }
+
+  function calibrate(px, w, h) {
+    var p = lineProfiles(px, w, h);
+    // 15 intervals across 150 ft, 12 intervals across 120 ft
+    var cx = fitComb(p.col, 15, w / 40, w / 10);
+    var sGuess = cx.s;
+    var cy = fitComb(p.row, 12, sGuess * 0.92, sGuess * 1.08);
+    // refine offsets at sub-pixel level using exact spacing
+    return {
+      x0: cx.o, y0: cy.o,
+      pxPerFtX: cx.s / 10, pxPerFtY: cy.s / 10,
+      quality: ((cx.hits || 0) + (cy.hits || 0)) / 29,
+      ok: cx.score > 0 && cy.score > 0 && Math.abs(cx.s - cy.s) / cx.s < 0.08 &&
+          (cx.hits || 0) >= 12 && (cy.hits || 0) >= 10
+    };
+  }
+
+  // ---------- 2. Bunker pixel mask on a 0.5 ft grid ----------
+  var CELL = 0.5; // ft
+  // Bunker sets come in different colours (orange/black, yellow/pink, ...). Pixels in the
+  // dominant bunker hue are the "body"; dark pixels or a second hue are the "top"/accent.
+  function hueOf(r, g, b) {
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    if (d === 0) return 0;
+    var h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return (h * 60 + 360) % 360;
+  }
+  function isColorful(r, g, b) { var mx = Math.max(r, g, b); return mx >= 85 && mx - Math.min(r, g, b) > 50; }
+  function isDark(r, g, b) { return Math.max(r, g, b) < 85; }
+
+  function buildCells(px, w, h, cal) {
+    var gw = Math.round(150 / CELL), gh = Math.round(120 / CELL);
+    var x1 = Math.max(0, Math.floor(cal.x0)), x2 = Math.min(w, Math.ceil(cal.x0 + 150 * cal.pxPerFtX));
+    var y1 = Math.max(0, Math.floor(cal.y0)), y2 = Math.min(h, Math.ceil(cal.y0 + 120 * cal.pxPerFtY));
+    // dominant bunker hue inside the field
+    var hist = new Float32Array(36), x, y, p, r, g, b;
+    for (y = y1; y < y2; y += 2) for (x = x1; x < x2; x += 2) {
+      p = (y * w + x) * 4; r = px[p]; g = px[p + 1]; b = px[p + 2];
+      if (isColorful(r, g, b)) hist[Math.floor(hueOf(r, g, b) / 10) % 36]++;
+    }
+    var mainBin = 0, bestV = -1;
+    for (var i = 0; i < 36; i++) {
+      var v = hist[i] + 0.5 * (hist[(i + 35) % 36] + hist[(i + 1) % 36]);
+      if (v > bestV) { bestV = v; mainBin = i; }
+    }
+    var mainHue = mainBin * 10 + 5;
+
+    var cnt = new Float32Array(gw * gh), body = new Float32Array(gw * gh),
+        top = new Float32Array(gw * gh), tot = new Float32Array(gw * gh);
+    for (y = y1; y < y2; y++) {
+      var cyy = Math.floor((y - cal.y0) / cal.pxPerFtY / CELL);
+      if (cyy < 0 || cyy >= gh) continue;
+      for (x = x1; x < x2; x++) {
+        var cxx = Math.floor((x - cal.x0) / cal.pxPerFtX / CELL);
+        if (cxx < 0 || cxx >= gw) continue;
+        p = (y * w + x) * 4; r = px[p]; g = px[p + 1]; b = px[p + 2];
+        var c = cyy * gw + cxx;
+        tot[c]++;
+        if (isDark(r, g, b)) { top[c]++; cnt[c]++; }
+        else if (isColorful(r, g, b)) {
+          var dh = Math.abs(hueOf(r, g, b) - mainHue); if (dh > 180) dh = 360 - dh;
+          if (dh <= 35) body[c]++; else top[c]++;
+          cnt[c]++;
+        }
+      }
+    }
+    var occ = new Uint8Array(gw * gh), kind = new Uint8Array(gw * gh); // 1 body, 2 top/accent
+    for (i = 0; i < gw * gh; i++) {
+      if (tot[i] && cnt[i] / tot[i] >= 0.35) {
+        occ[i] = 1;
+        kind[i] = top[i] > body[i] ? 2 : 1;
+      }
+    }
+    return { gw: gw, gh: gh, occ: occ, kind: kind, mainHue: mainHue };
+  }
+
+  // ---------- 3. Morphology / components on the cell grid ----------
+  function disk(r) {
+    var o = [];
+    for (var dy = -r; dy <= r; dy++) for (var dx = -r; dx <= r; dx++)
+      if (dx * dx + dy * dy <= r * r + r * 0.5) o.push([dx, dy]);
+    return o;
+  }
+  function erode(m, gw, gh, r) {
+    var k = disk(r), out = new Uint8Array(gw * gh);
+    for (var y = 0; y < gh; y++) for (var x = 0; x < gw; x++) {
+      if (!m[y * gw + x]) continue;
+      var ok = 1;
+      for (var j = 0; j < k.length; j++) {
+        var xx = x + k[j][0], yy = y + k[j][1];
+        if (xx < 0 || yy < 0 || xx >= gw || yy >= gh || !m[yy * gw + xx]) { ok = 0; break; }
+      }
+      out[y * gw + x] = ok;
+    }
+    return out;
+  }
+  function dilate(m, gw, gh, r) {
+    var k = disk(r), out = new Uint8Array(gw * gh);
+    for (var y = 0; y < gh; y++) for (var x = 0; x < gw; x++) {
+      if (!m[y * gw + x]) continue;
+      for (var j = 0; j < k.length; j++) {
+        var xx = x + k[j][0], yy = y + k[j][1];
+        if (xx >= 0 && yy >= 0 && xx < gw && yy < gh) out[yy * gw + xx] = 1;
+      }
+    }
+    return out;
+  }
+  function components(m, gw, gh) {
+    var lab = new Int32Array(gw * gh), comps = [], stack = [];
+    for (var i = 0; i < gw * gh; i++) {
+      if (!m[i] || lab[i]) continue;
+      var id = comps.length + 1, cells = [];
+      lab[i] = id; stack.push(i);
+      while (stack.length) {
+        var c = stack.pop(); cells.push(c);
+        var x = c % gw, y = (c - x) / gw;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+          var xx = x + dx, yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
+          var n = yy * gw + xx;
+          if (m[n] && !lab[n]) { lab[n] = id; stack.push(n); }
+        }
+      }
+      comps.push(cells);
+    }
+    return { lab: lab, comps: comps };
+  }
+
+  // ---------- 4. Shape measurements ----------
+  function measure(cells, gw, kind) {
+    var n = cells.length, sx = 0, sy = 0, nd = 0;
+    for (var i = 0; i < n; i++) {
+      var c = cells[i], x = c % gw, y = (c - x) / gw;
+      sx += x; sy += y; if (kind && kind[c] === 2) nd++;
+    }
+    var mx = sx / n, my = sy / n, cxx = 0, cyy = 0, cxy = 0;
+    for (i = 0; i < n; i++) {
+      c = cells[i]; x = c % gw; y = (c - x) / gw;
+      var dx = x - mx, dy = y - my; cxx += dx * dx; cyy += dy * dy; cxy += dx * dy;
+    }
+    var ang = 0.5 * Math.atan2(2 * cxy, cxx - cyy); // long-axis angle, screen coords (y down)
+    var ca = Math.cos(ang), sa = Math.sin(ang);
+    var minU = 1e9, maxU = -1e9, minV = 1e9, maxV = -1e9;
+    for (i = 0; i < n; i++) {
+      c = cells[i]; x = c % gw; y = (c - x) / gw;
+      var u = (x - mx) * ca + (y - my) * sa, v = -(x - mx) * sa + (y - my) * ca;
+      if (u < minU) minU = u; if (u > maxU) maxU = u; if (v < minV) minV = v; if (v > maxV) maxV = v;
+    }
+    // width near the two ends vs the middle (rounded ends taper, rectangles don't)
+    var nb = 10, wmin = [], wmax = [];
+    for (i = 0; i < nb; i++) { wmin.push(1e9); wmax.push(-1e9); }
+    for (i = 0; i < n; i++) {
+      c = cells[i]; x = c % gw; y = (c - x) / gw;
+      var uu = (x - mx) * ca + (y - my) * sa, vv = -(x - mx) * sa + (y - my) * ca;
+      var bi = Math.min(nb - 1, Math.floor((uu - minU) / (maxU - minU + 1e-9) * nb));
+      if (vv < wmin[bi]) wmin[bi] = vv; if (vv > wmax[bi]) wmax[bi] = vv;
+    }
+    var bw = wmin.map(function (v, k) { return wmax[k] >= v ? wmax[k] - v + 1 : 0; });
+    var mid = Math.max(bw[4], bw[5], 1), endRatio = (bw[0] + bw[nb - 1]) / 2 / mid;
+    // separate accent (top colour) blobs
+    var blobs = 0;
+    if (kind) {
+      var set = {}, seen = {};
+      for (i = 0; i < n; i++) if (kind[cells[i]] === 2) set[cells[i]] = 1;
+      Object.keys(set).forEach(function (k0) {
+        if (seen[k0]) return;
+        var st = [+k0], sz = 0; seen[k0] = 1;
+        while (st.length) {
+          var q = st.pop(); sz++;
+          [q - 1, q + 1, q - gw, q + gw].forEach(function (nn) { if (set[nn] && !seen[nn]) { seen[nn] = 1; st.push(nn); } });
+        }
+        if (sz >= 3) blobs++;
+      });
+    }
+    // where the accent sits along the long axis (0 = centred, 0.5 = at one end)
+    var accentOffset = 0;
+    if (kind && nd >= 4) {
+      var ax = 0, ay = 0;
+      for (i = 0; i < n; i++) { c = cells[i]; if (kind[c] === 2) { ax += c % gw; ay += (c - c % gw) / gw; } }
+      ax /= nd; ay /= nd;
+      accentOffset = Math.abs((ax - mx) * ca + (ay - my) * sa) / (maxU - minU + 1);
+    }
+    // roundness of the biggest accent blob: square-ish tops fill their box, round caps don't
+    var accentFill = 1;
+    if (kind) {
+      var aCells = [];
+      for (i = 0; i < n; i++) if (kind[cells[i]] === 2) aCells.push(cells[i]);
+      if (aCells.length >= 6) {
+        var am = { x: 0, y: 0 };
+        aCells.forEach(function (q) { am.x += q % gw; am.y += (q - q % gw) / gw; });
+        am.x /= aCells.length; am.y /= aCells.length;
+        var axx = 0, ayy = 0, axy = 0;
+        aCells.forEach(function (q) { var dx = q % gw - am.x, dy = (q - q % gw) / gw - am.y; axx += dx * dx; ayy += dy * dy; axy += dx * dy; });
+        var aa = 0.5 * Math.atan2(2 * axy, axx - ayy), c1 = Math.cos(aa), s1 = Math.sin(aa);
+        var u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+        aCells.forEach(function (q) {
+          var dx = q % gw - am.x, dy = (q - q % gw) / gw - am.y, u = dx * c1 + dy * s1, v = -dx * s1 + dy * c1;
+          if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v;
+        });
+        accentFill = aCells.length / ((u1 - u0 + 1) * (v1 - v0 + 1));
+      }
+    }
+    var L = (maxU - minU + 1) * CELL, W = (maxV - minV + 1) * CELL;
+    return {
+      cx: (mx + 0.5) * CELL, cy: (my + 0.5) * CELL,   // ft from field top-left
+      area: n * CELL * CELL, L: L, W: W, angDeg: ang * 180 / Math.PI,
+      fill: (n * CELL * CELL) / (L * W), darkFrac: kind ? nd / n : 0, endRatio: endRatio, blobs: blobs, accentFill: accentFill, accentOffset: accentOffset
+    };
+  }
+
+  // ---------- 5. Classification ----------
+  // canvasRot follows the SnapshotVR editor (horizontal view, clockwise degrees).
+  // Sprites drawn "wide" at rotation 0 have their long axis horizontal.
+  var WIDE = { BOX: 1, SMALL_BOX: 1, CAN: 1, GIANT_BRICK: 1, TORIDO: 1, SMALL_TORIDO: 1, CAKE: 1, TALL_CAKE: 1,
+    TEMPLE: 1, AZTEC: 1, GIANT_WING: 1, A: 1, W: 1, MINI_A: 1, MINI_W: 1, MINI_X: 1, X: 1, SILO: 1, PYLON: 1,
+    GIANT_WING_FLAT: 1, PLUS: 1, BRICK2022: 1, WING2022: 1 };
+  function snap(a, step) { return ((Math.round(a / step) * step) % 360 + 360) % 360; }
+  function rotForAxis(type, angDeg) {
+    // angDeg: long-axis angle from +x (clockwise on screen)
+    var r = WIDE[type] ? angDeg : angDeg - 90;
+    var s = snap(r, 15);
+    return s >= 180 ? s - 180 : s; // long-axis symmetric
+  }
+
+  function classify(m, cells, gw, kind) {
+    var L = m.L, W = m.W, ar = L / Math.max(W, 0.5);
+    var t;
+    if (m.area < 3) return null;                                   // noise
+    if (ar > 2.4 && W <= 4.2 && m.darkFrac < 0.15) t = 'SNAKE_BEAM';
+    else if (L >= 9.5 && W >= 9.5 && m.fill < 0.68) t = 'PLUS';
+    // one colour, no top: doritos, or small capsules (cans lying down)
+    else if (m.darkFrac < 0.05) {
+      if (W <= 4.2 && L <= 6.5) t = 'PYLON';                      // pins: small one-colour posts
+      else t = m.area >= 24 ? 'TORIDO' : (m.fill < 0.66 && ar < 1.4 ? 'SMALL_TORIDO' : 'CAN');
+    }
+    else if (m.darkFrac > 0.55 && L >= 8 && W >= 4) t = 'GIANT_BRICK';
+    // big wedge-shaped temples (e.g. the corner pieces) - wider than the square ones
+    else if (L >= 8.5 && m.area >= 30 && m.fill < 0.7 && m.darkFrac < 0.2) t = 'TEMPLE';
+    // temple: wide base with a small top
+    else if (m.darkFrac < 0.3 && ar < 1.45) t = 'TEMPLE';
+    else if (ar >= 1.19) {
+      // Upright cans lean away from the camera in GunzUp's overhead render, so their dome
+      // top ends up at one end of the shape. A W's top runs along its whole length.
+      if (m.fill >= 0.95 && m.endRatio >= 0.9) t = 'BRICK2022';     // crisp rectangle
+      else if (m.accentOffset >= 0.14) t = 'CAN';
+      else if (L >= 7.5 && ar >= 1.75 && m.fill < 0.82 && m.darkFrac >= 0.2) t = 'MINI_W';
+      else if (m.accentOffset >= 0.08 && ar < 1.35) t = 'CAN';
+      else if (m.darkFrac >= 0.6) t = 'BOX';
+      // lying cans have rounded outlines; real bricks are sharp-cornered rectangles
+      else t = (m.fill >= 0.93 && m.endRatio >= 0.9) ? 'BRICK2022' : 'CAN';
+    }
+    else t = L < 4.2 ? 'SMALL_BOX' : 'BOX';
+
+    var rot;
+    if (t === 'PLUS') rot = plusRotation(cells, gw, m);
+    else if (t === 'TORIDO' || t === 'SMALL_TORIDO') rot = doritoRotation(cells, gw, m);
+    else if (t === 'CAN' || t === 'BOX' || t === 'SMALL_BOX' || t === 'TEMPLE' || t === 'PYLON') rot = 0;
+    else rot = rotForAxis(t, m.angDeg);
+    var out = { type: t, xFt: m.cx, yFt: m.cy, rot: rot };
+    if (typeof globalThis !== 'undefined' && globalThis.__GZ_DEBUG) out.f = [+L.toFixed(1), +W.toFixed(1), +m.fill.toFixed(2), +m.darkFrac.toFixed(2), +m.endRatio.toFixed(2), m.blobs, +m.accentFill.toFixed(2), +m.accentOffset.toFixed(2)];
+    return out;
+  }
+
+  // Plus vs X: compare cell coverage along axes vs along diagonals through the centre.
+  function plusRotation(cells, gw, m) {
+    var set = {}; cells.forEach(function (c) { set[c] = 1; });
+    var cx = m.cx / CELL - 0.5, cy = m.cy / CELL - 0.5, R = Math.min(m.L, m.W) / CELL * 0.45;
+    function hits(a) {
+      var h = 0;
+      for (var t = -R; t <= R; t += 1) {
+        var x = Math.round(cx + t * Math.cos(a)), y = Math.round(cy + t * Math.sin(a));
+        if (set[y * gw + x]) h++;
+      }
+      return h;
+    }
+    var axis = hits(0) + hits(Math.PI / 2), diag = hits(Math.PI / 4) + hits(-Math.PI / 4);
+    return diag > axis ? 45 : 0;
+  }
+
+  // Dorito apex: the centroid sits 1/3 up from the flat side, so the apex is the
+  // direction whose extent from the centroid is largest relative to the opposite one.
+  function doritoRotation(cells, gw, m) {
+    var cx = m.cx / CELL - 0.5, cy = m.cy / CELL - 0.5, best = -1, bestA = 90;
+    for (var deg = 0; deg < 360; deg += 15) {
+      var a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), mx = -1e9, mn = 1e9;
+      for (var i = 0; i < cells.length; i++) {
+        var c = cells[i], x = c % gw, y = (c - x) / gw, u = (x - cx) * ca + (y - cy) * sa;
+        if (u > mx) mx = u; if (u < mn) mn = u;
+      }
+      var ratio = (mx + 0.5) / Math.max(0.5, -mn + 0.5);
+      if (ratio > best) { best = ratio; bestA = deg; }
+    }
+    // Sprite at rotation 0 points down (screen +y = 90deg).
+    return snap(bestA - 90, 15);
+  }
+
+  // Split long snake runs into ~10.7 ft beams and double blocks into two Giant Bricks.
+  var UNIT_LEN = { SNAKE_BEAM: 10.7, GIANT_BRICK: 9.2 };
+  function splitLong(b, m) {
+    var u = UNIT_LEN[b.type];
+    if (!u) return [b];
+    var n = Math.max(1, Math.round(m.L / u));
+    if (n === 1) return [b];
+    var out = [], a = m.angDeg * Math.PI / 180;
+    for (var i = 0; i < n; i++) {
+      var off = (i - (n - 1) / 2) * (m.L / n);
+      out.push({ type: b.type, xFt: b.xFt + off * Math.cos(a), yFt: b.yFt + off * Math.sin(a), rot: b.rot });
+    }
+    return out;
+  }
+
+  // ---------- 6. Main ----------
+  function detect(px, w, h, opts) {
+    opts = opts || {};
+    var cal = opts.calibration || calibrate(px, w, h);
+    var g = buildCells(px, w, h, cal), gw = g.gw, gh = g.gh;
+    // close tiny gaps (specular highlights, logo text) then label
+    var closed = erode(dilate(g.occ, gw, gh, 1), gw, gh, 1);
+    var all = components(closed, gw, gh);
+    var out = [];
+    all.comps.forEach(function (cells) {
+      var m = measure(cells, gw, g.kind);
+      if (m.area < 3) return;
+      // simple compact piece?
+      var simple = m.area < 70 && (m.fill > 0.5 || m.L < 13);
+      if (simple) {
+        var b = classify(m, cells, gw, g.kind);
+        if (b) splitLong(b, m).forEach(function (q) { out.push(q); });
+        return;
+      }
+      // Connected structure: separate thick bunkers from thin tubes with an opening.
+      var sub = new Uint8Array(gw * gh); cells.forEach(function (c) { sub[c] = 1; });
+      var core = dilate(erode(sub, gw, gh, 3), gw, gh, 3);
+      var cores = components(core, gw, gh);
+      var coreMask = dilate(core, gw, gh, 1);
+      cores.comps.forEach(function (cc) {
+        var mm = measure(cc, gw, g.kind);
+        var bb = classify(mm, cc, gw, g.kind);
+        if (bb && bb.type !== 'SNAKE_BEAM') splitLong(bb, mm).forEach(function (q) { out.push(q); });
+      });
+      var rest = new Uint8Array(gw * gh);
+      cells.forEach(function (c) { if (!coreMask[c]) rest[c] = 1; });
+      components(rest, gw, gh).comps.forEach(function (tc) {
+        var tm = measure(tc, gw, g.kind);
+        if (tm.area < 6) return;
+        if (tm.L < 5) return;
+        var tb = { type: 'SNAKE_BEAM', xFt: tm.cx, yFt: tm.cy, rot: rotForAxis('SNAKE_BEAM', tm.angDeg) };
+        splitLong(tb, tm).forEach(function (q) { out.push(q); });
+      });
+    });
+    // GunzUp draws each team's start marker as the back-most piece on the 60 ft line.
+    // SnapshotVR adds its own start bricks, so drop the outermost one at each end.
+    // Some renders draw the marker straddling the end line, mostly outside the grid; then
+    // it is already excluded and the pieces inside the field are real bunkers.
+    function markerOutside(leftEnd) {
+      var xa = leftEnd ? -3 : 150.5, xb = leftEnd ? -0.5 : 153, hit = 0, tot = 0;
+      for (var yf = 57; yf <= 63; yf += 0.25) for (var xf = xa; xf <= xb; xf += 0.25) {
+        var X = Math.round(cal.x0 + xf * cal.pxPerFtX), Y = Math.round(cal.y0 + yf * cal.pxPerFtY);
+        if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+        var q = (Y * w + X) * 4, r = px[q], g2 = px[q + 1], b2 = px[q + 2];
+        tot++; if (isColorful(r, g2, b2) || isDark(r, g2, b2)) hit++;
+      }
+      return tot > 0 && hit / tot > 0.25;
+    }
+    [true, false].forEach(function (leftEnd) {
+      if (markerOutside(leftEnd)) return;
+      var best = -1;
+      out.forEach(function (b, i) {
+        var d = leftEnd ? b.xFt : 150 - b.xFt;
+        if (Math.abs(b.yFt - 60) <= 5 && d <= 14 && (best < 0 || d < (leftEnd ? out[best].xFt : 150 - out[best].xFt))) best = i;
+      });
+      if (best >= 0) out.splice(best, 1);
+    });
+    // anything else sitting right on the end lines is part of the start area too
+    out = out.filter(function (b) { return b.xFt >= 3 && b.xFt <= 147; });
+    return { calibration: cal, bunkers: out };
+  }
+
+  // ---------- 7. Export (matches snapshotvr.com/field-editor import/export) ----------
+  function toSnapshotJson(bunkers, tileset, name) {
+    function r4(v) { return Math.round(v * 1e4) / 1e4; }
+    var objs = [
+      { type: 'STARTER_BRICK', position: { x: 0, y: 0, z: 24.5 }, rotation: { x: 0, y: 0, z: 0 }, team: 1, symmetric: false },
+      { type: 'STARTER_BRICK', position: { x: 0, y: 0, z: -24.5 }, rotation: { x: 0, y: 180, z: 0 }, team: 2, symmetric: false }
+    ];
+    bunkers.forEach(function (b) {
+      var zFt = Math.max(-75, Math.min(75, b.xFt - 75));
+      var xFt = Math.max(-60, Math.min(60, b.yFt - 60));
+      objs.push({ type: b.type, position: { x: r4(xFt / 3), y: 0, z: r4(zFt / 3) },
+        rotation: { x: 0, y: r4(((b.rot + 270) % 360 + 360) % 360), z: 0 }, team: 0, symmetric: false });
+    });
+    var o = { version: 1, symmetry: 'NONE', size: { width: 40, length: 50 }, tileset: tileset || 'AIR_NXL',
+      team1Color: 'default', team2Color: 'default', _editorMeta: { orientation: 'horizontal' },
+      objects: objs, botPositions: [] };
+    return o;
+  }
+
+  var api = { detect: detect, calibrate: calibrate, toSnapshotJson: toSnapshotJson, _lineProfiles: lineProfiles };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.GunzDetect = api;
+})(this);
+
+</script>
+<script>
+'use strict';
+// ---- SnapshotVR bunker catalogue (from snapshotvr.com/field-editor) ----
+var TYPES = [
+  ['BOX','Box'],['SMALL_BOX','Small Box'],['CAN','Can'],['GIANT_BRICK','Giant Brick'],['TORIDO','Dorito'],
+  ['SMALL_TORIDO','Small Dorito'],['CAKE','Cake'],['TALL_CAKE','Tall Cake'],['SNAKE_BEAM','Snake'],['TEMPLE','Temple'],
+  ['AZTEC','Aztec'],['GIANT_WING','Giant Wing Upright'],['A','A'],['W','W'],['MINI_A','Mini A'],['MINI_W','Mini W'],
+  ['MINI_X','Mini X'],['X','X'],['CARWASH','Carwash'],['SILO','Silo'],['PYLON','Pin'],['GIANT_WING_FLAT','Giant Wing'],
+  ['PLUS','Plus'],['BRICK2022','Brick'],['BRICK2022_UPRIGHT','Brick Upright'],['WING2022','Wing'],['WING2022_UPRIGHT','Wing Upright'],
+  ['BRICK','Brick (Original)'],['CONE','Cone'],['COLUMN','Column'],['PRISM','Prism']
+];
+var NAME = {}; TYPES.forEach(function (t) { NAME[t[0]] = t[1]; });
+var ORIGINAL_ONLY = { BRICK:1, CONE:1, COLUMN:1, PRISM:1 };
+var AIR_ONLY = { BRICK2022:1, BRICK2022_UPRIGHT:1, WING2022:1, WING2022_UPRIGHT:1 };
+var TAPER = { GIANT_WING:1, GIANT_WING_FLAT:1, WING2022:1, WING2022_UPRIGHT:1 };
+// footprints in ft (width × depth at rotation 0)
+var SIZE_AIR = { CAN:[3.83,3.83],BOX:[5.57,5.57],SMALL_BOX:[3.76,3.75],TORIDO:[8.2,7.65],SMALL_TORIDO:[7.04,6.48],CAKE:[3.65,3.69],
+  TALL_CAKE:[3.54,3.67],GIANT_BRICK:[10.09,6.57],PYLON:[3.4,3.4],SNAKE_BEAM:[2.6,10.69],TEMPLE:[5.26,5.26],AZTEC:[5.02,5.02],
+  GIANT_WING:[6.09,6.23],GIANT_WING_FLAT:[8.09,6.37],A:[18.31,5.55],W:[16.01,6.34],MINI_A:[8.76,3.91],MINI_X:[5.75,3],MINI_W:[7.49,3.6],
+  BRICK2022:[6.54,3.92],BRICK2022_UPRIGHT:[4.29,3.86],WING2022:[6.44,3.88],WING2022_UPRIGHT:[4.24,3.82],X:[17.67,7.69],
+  CARWASH:[9.86,14.33],SILO:[12.28,12.28],PLUS:[11.3,11.23] };
+var SIZE_ORIG = { CAN:[5.98,5.96],BOX:[4.5,4.5],SMALL_BOX:[3.15,3.15],CONE:[6.01,5.99],TORIDO:[8.72,7.78],SMALL_TORIDO:[6.98,6.23],
+  CAKE:[4.85,4.21],TALL_CAKE:[4.85,4.25],BRICK:[9.01,3],GIANT_BRICK:[12,6],PYLON:[3,3],COLUMN:[3.01,3],SNAKE_BEAM:[3.05,11.98],
+  TEMPLE:[6.22,6.22],AZTEC:[6.22,6.22],PRISM:[3.3,2.86],GIANT_WING:[6,6],GIANT_WING_FLAT:[9,6],A:[18,4.5],W:[15.28,4.8],
+  MINI_A:[9,1.5],MINI_X:[6,1.51],MINI_W:[9,1.5],X:[17.67,7.69],CARWASH:[9.86,14.33],SILO:[12.28,12.28],PLUS:[11.3,11.23] };
+// default rotation for a newly added piece (matches the SnapshotVR editor's horizontal view)
+var DEFAULT_ROT = { SNAKE_BEAM:90,A:90,W:90,MINI_A:90,MINI_W:90,MINI_X:90,X:90,BRICK:90,BRICK2022_UPRIGHT:90,WING2022:90,GIANT_WING:90,
+  GIANT_WING_FLAT:270,GIANT_BRICK:90,BOX:90,SMALL_BOX:90,WING2022_UPRIGHT:270,TORIDO:270,SMALL_TORIDO:270,CAKE:270,TALL_CAKE:270 };
+
+// ---- state ----
+var S = { img:null, cal:null, bunkers:[], sel:-1, addType:'', undo:[], layouts:[], sourceName:'' };
+var $ = function (id) { return document.getElementById(id); };
+var cv = $('cv'), ctx = cv.getContext('2d');
+var view = { s:1, ox:0, oy:0 };
+var sprites = {};
+
+function setStatus(msg, cls) { var el = $('status'); el.textContent = msg; el.className = cls || ''; }
+function tileset() { return $('tileset').value; }
+function sizeOf(t) { var tab = tileset() === 'ORIGINAL' ? SIZE_ORIG : SIZE_AIR; return tab[t] || SIZE_AIR[t] || SIZE_ORIG[t] || [4,4]; }
+function sprite(t) {
+  var ts = tileset(), key = ts + '/' + t;
+  if (ts === 'ORIGINAL' && AIR_ONLY[t]) key = 'AIR_NXL/' + t;
+  if (ts !== 'ORIGINAL' && ORIGINAL_ONLY[t]) key = 'ORIGINAL/' + t;
+  if (!(key in sprites)) {
+    var im = new Image(); sprites[key] = null;
+    im.onload = function () { sprites[key] = im; draw(); };
+    var p = key.split('/');
+    im.src = 'https://snapshotvr.com/sprites/' + p[0] + '/' + p[1] + '.png';
+  }
+  return sprites[key];
+}
+
+function fillTypeSelects() {
+  var ts = tileset();
+  [['selType', false], ['addType', true]].forEach(function (pair) {
+    var el = $(pair[0]), keep = el.value;
+    el.innerHTML = pair[1] ? '<option value="">— choose, then click the field —</option>' : '';
+    TYPES.forEach(function (t) {
+      if (ts === 'ORIGINAL' ? AIR_ONLY[t[0]] : ORIGINAL_ONLY[t[0]]) return;
+      var o = document.createElement('option'); o.value = t[0]; o.textContent = t[1]; el.appendChild(o);
+    });
+    el.value = keep;
+  });
+}
+
+// ---- history ----
+function snapshot() { S.undo.push(JSON.stringify(S.bunkers)); if (S.undo.length > 200) S.undo.shift(); }
+function undo() { if (!S.undo.length) return; S.bunkers = JSON.parse(S.undo.pop()); S.sel = -1; refresh(); }
+
+// ---- layout / drawing ----
+function resize() {
+  var r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  var pad = 28, s = Math.min((r.width - 2 * pad) / 150, (r.height - 2 * pad) / 120);
+  view.s = Math.max(1, s); view.ox = (r.width - 150 * view.s) / 2; view.oy = (r.height - 120 * view.s) / 2;
+  draw();
+}
+function toScreen(x, y) { return [view.ox + x * view.s, view.oy + y * view.s]; }
+function toField(px, py) { return [(px - view.ox) / view.s, (py - view.oy) / view.s]; }
+
+function draw() {
+  var r = cv.getBoundingClientRect();
+  ctx.clearRect(0, 0, r.width, r.height);
+  $('empty').style.display = S.cal ? 'none' : 'flex';
+  if (!S.cal) return;
+  var s = view.s, ox = view.ox, oy = view.oy;
+  ctx.fillStyle = '#2d5a1b'; ctx.fillRect(ox, oy, 150 * s, 120 * s);
+  if (S.img) {
+    ctx.globalAlpha = $('opacity').value / 100;
+    ctx.drawImage(S.img, S.cal.x0, S.cal.y0, 150 * S.cal.pxPerFtX, 120 * S.cal.pxPerFtY, ox, oy, 150 * s, 120 * s);
+    ctx.globalAlpha = 1;
+  }
+  // grid + centre lines
+  ctx.lineWidth = 1;
+  for (var x = 10; x < 150; x += 10) line(ox + x * s, oy, ox + x * s, oy + 120 * s, 'rgba(255,255,255,.18)');
+  for (var y = 10; y < 120; y += 10) line(ox, oy + y * s, ox + 150 * s, oy + y * s, 'rgba(255,255,255,.18)');
+  ctx.setLineDash([8, 5]);
+  line(ox + 75 * s, oy, ox + 75 * s, oy + 120 * s, 'rgba(255,255,255,.7)');
+  line(ox, oy + 60 * s, ox + 150 * s, oy + 60 * s, 'rgba(255,255,255,.4)');
+  ctx.setLineDash([]);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.strokeRect(ox, oy, 150 * s, 120 * s);
+  ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.font = '10px Segoe UI, sans-serif'; ctx.textAlign = 'center';
+  for (x = 10; x < 150; x += 10) ctx.fillText(x, ox + x * s, oy + 120 * s + 13);
+  // bunkers
+  S.bunkers.forEach(function (b, i) { drawBunker(b, i === S.sel); });
+  if ($('labels').checked) {
+    ctx.font = 'bold 11px Segoe UI, sans-serif'; ctx.textAlign = 'center';
+    S.bunkers.forEach(function (b) {
+      var p = toScreen(b.xFt, b.yFt), sz = sizeOf(b.type), a = b.rot * Math.PI / 180;
+      var halfH = Math.abs(sz[0] / 2 * Math.sin(a)) + Math.abs(sz[1] / 2 * Math.cos(a));
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.85)';
+      ctx.strokeText(NAME[b.type] || b.type, p[0], p[1] + halfH * s + 12);
+      ctx.fillStyle = '#fff'; ctx.fillText(NAME[b.type] || b.type, p[0], p[1] + halfH * s + 12);
+    });
+  }
+}
+function line(x1, y1, x2, y2, c) { ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+function drawBunker(b, selected) {
+  var p = toScreen(b.xFt, b.yFt), sz = sizeOf(b.type), w = sz[0] * view.s, h = sz[1] * view.s, im = sprite(b.type);
+  ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(b.rot * Math.PI / 180);
+  if (im) ctx.drawImage(im, -w / 2, -h / 2, w, h);
+  else { ctx.fillStyle = 'rgba(32,96,168,.85)'; ctx.fillRect(-w / 2, -h / 2, w, h); }
+  ctx.lineWidth = selected ? 2.5 : 1;
+  ctx.strokeStyle = selected ? '#ffcc00' : 'rgba(255,255,255,.55)';
+  ctx.strokeRect(-w / 2, -h / 2, w, h);
+  ctx.restore();
+}
+
+function hit(fx, fy) {
+  for (var i = S.bunkers.length - 1; i >= 0; i--) {
+    var b = S.bunkers[i], sz = sizeOf(b.type), a = -b.rot * Math.PI / 180;
+    var dx = fx - b.xFt, dy = fy - b.yFt;
+    var u = dx * Math.cos(a) - dy * Math.sin(a), v = dx * Math.sin(a) + dy * Math.cos(a);
+    var pad = 0.6;
+    if (Math.abs(u) <= sz[0] / 2 + pad && Math.abs(v) <= sz[1] / 2 + pad) return i;
+  }
+  return -1;
+}
+
+// ---- side panel ----
+function refresh() {
+  var has = !!S.cal;
+  ['export', 'copy', 'mirL', 'mirR'].forEach(function (id) { $(id).disabled = !has || (id !== 'mirL' && id !== 'mirR' && !S.bunkers.length); });
+  var b = S.bunkers[S.sel];
+  $('sel').hidden = !b;
+  if (b) {
+    $('selType').value = b.type; $('selRot').value = Math.round(b.rot);
+    $('selPos').textContent = 'Position: ' + b.xFt.toFixed(1) + ' ft along, ' + b.yFt.toFixed(1) + ' ft across';
+  }
+  var c = {}; S.bunkers.forEach(function (q) { c[q.type] = (c[q.type] || 0) + 1; });
+  $('total').textContent = S.bunkers.length;
+  $('counts').innerHTML = Object.keys(c).sort(function (a, b) { return (NAME[a] || a).localeCompare(NAME[b] || b); })
+    .map(function (k) { return (NAME[k] || k) + ' × ' + c[k]; }).join('<br>');
+  draw();
+}
+
+// ---- mouse ----
+var drag = null;
+function evPos(e) { var r = cv.getBoundingClientRect(); return toField(e.clientX - r.left, e.clientY - r.top); }
+cv.addEventListener('mousedown', function (e) {
+  if (!S.cal || e.button !== 0) return;
+  var f = evPos(e);
+  if (S.addType) {
+    if (f[0] < 0 || f[0] > 150 || f[1] < 0 || f[1] > 120) return;
+    snapshot();
+    S.bunkers.push({ type: S.addType, xFt: Math.round(f[0] * 2) / 2, yFt: Math.round(f[1] * 2) / 2, rot: DEFAULT_ROT[S.addType] || 0 });
+    S.sel = S.bunkers.length - 1; refresh(); return;
+  }
+  var i = hit(f[0], f[1]);
+  S.sel = i;
+  if (i >= 0) { drag = { i: i, dx: f[0] - S.bunkers[i].xFt, dy: f[1] - S.bunkers[i].yFt, moved: false }; }
+  refresh();
+});
+window.addEventListener('mousemove', function (e) {
+  if (!drag) {
+    if (S.cal) { var f0 = evPos(e); cv.style.cursor = S.addType ? 'crosshair' : (hit(f0[0], f0[1]) >= 0 ? 'move' : 'default'); }
+    return;
+  }
+  var f = evPos(e), b = S.bunkers[drag.i];
+  if (!drag.moved) { snapshot(); drag.moved = true; }
+  b.xFt = clamp(Math.round((f[0] - drag.dx) * 2) / 2, 0, 150);
+  b.yFt = clamp(Math.round((f[1] - drag.dy) * 2) / 2, 0, 120);
+  refresh();
+});
+window.addEventListener('mouseup', function () { drag = null; });
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+// ---- keyboard ----
+window.addEventListener('keydown', function (e) {
+  var tag = (document.activeElement && document.activeElement.tagName) || '';
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  var b = S.bunkers[S.sel];
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && b) {
+    e.preventDefault(); snapshot();
+    S.bunkers.push({ type: b.type, xFt: clamp(b.xFt + 3, 0, 150), yFt: clamp(b.yFt + 3, 0, 120), rot: b.rot });
+    S.sel = S.bunkers.length - 1; refresh(); return;
+  }
+  if (e.key === 'Escape') { S.sel = -1; S.addType = ''; $('addType').value = ''; refresh(); return; }
+  if (!b) return;
+  if (e.key === 'r' || e.key === 'R') { rotateSel(e.shiftKey ? -15 : 15); e.preventDefault(); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') { deleteSel(); e.preventDefault(); }
+  else if (e.key.indexOf('Arrow') === 0) {
+    snapshot();
+    if (e.key === 'ArrowLeft') b.xFt = clamp(b.xFt - 1, 0, 150);
+    if (e.key === 'ArrowRight') b.xFt = clamp(b.xFt + 1, 0, 150);
+    if (e.key === 'ArrowUp') b.yFt = clamp(b.yFt - 1, 0, 120);
+    if (e.key === 'ArrowDown') b.yFt = clamp(b.yFt + 1, 0, 120);
+    e.preventDefault(); refresh();
+  }
+});
+function rotateSel(d) { var b = S.bunkers[S.sel]; if (!b) return; snapshot(); b.rot = ((b.rot + d) % 360 + 360) % 360; refresh(); }
+function deleteSel() { if (S.sel < 0) return; snapshot(); S.bunkers.splice(S.sel, 1); S.sel = -1; refresh(); }
+
+$('rotL').onclick = function () { rotateSel(-15); };
+$('rotR').onclick = function () { rotateSel(15); };
+$('del').onclick = deleteSel;
+$('selRot').onchange = function () { var b = S.bunkers[S.sel]; if (!b) return; snapshot(); b.rot = ((+this.value || 0) % 360 + 360) % 360; refresh(); };
+$('selType').onchange = function () { var b = S.bunkers[S.sel]; if (!b) return; snapshot(); b.type = this.value; refresh(); };
+$('addType').onchange = function () { S.addType = this.value; S.sel = -1; refresh(); if (this.value) setStatus('Click on the field to place a ' + NAME[this.value] + '. Press Esc when done.'); };
+$('opacity').oninput = draw; $('labels').onchange = draw;
+$('tileset').onchange = function () { fillTypeSelects(); refresh(); };
+
+// ---- symmetry ----
+function mirror(fromLeft) {
+  snapshot();
+  var keep = S.bunkers.filter(function (b) { return fromLeft ? b.xFt <= 75.5 : b.xFt >= 74.5; });
+  var copies = keep.filter(function (b) { return Math.abs(b.xFt - 75) > 1; }).map(function (b) {
+    return { type: b.type, xFt: 150 - b.xFt, yFt: b.yFt, rot: TAPER[b.type] ? b.rot : (360 - b.rot) % 360 };
+  });
+  S.bunkers = keep.concat(copies); S.sel = -1; refresh();
+  setStatus('Copied the ' + (fromLeft ? 'left' : 'right') + ' half onto the ' + (fromLeft ? 'right' : 'left') + ' half. Ctrl+Z to undo.', 'ok');
+}
+$('mirL').onclick = function () { mirror(true); };
+$('mirR').onclick = function () { mirror(false); };
+
+// ---- export ----
+function exportObj() {
+  var ts = tileset();
+  var list = S.bunkers.map(function (b) {
+    var t = b.type;
+    if (ts === 'ORIGINAL' && AIR_ONLY[t]) t = { BRICK2022:'BRICK', BRICK2022_UPRIGHT:'BRICK', WING2022:'GIANT_WING_FLAT', WING2022_UPRIGHT:'GIANT_WING' }[t];
+    if (ts !== 'ORIGINAL' && ORIGINAL_ONLY[t]) t = { BRICK:'BRICK2022', CONE:'PYLON', COLUMN:'PYLON', PRISM:'SMALL_BOX' }[t];
+    return { type: t, xFt: b.xFt, yFt: b.yFt, rot: b.rot };
+  });
+  return GunzDetect.toSnapshotJson(list, ts);
+}
+function fileName() {
+  var n = ($('name').value || 'gunzup-layout').replace(/[^a-zA-Z0-9 _-]/g, '').trim().replace(/\s+/g, '_');
+  return (n || 'gunzup-layout') + '.json';
+}
+$('export').onclick = function () {
+  var blob = new Blob([JSON.stringify(exportObj(), null, 2)], { type: 'application/json' });
+  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fileName();
+  document.body.appendChild(a); a.click(); a.remove();
+  setStatus('Saved ' + fileName() + ' to your Downloads. In snapshotvr.com/field-editor press Import and pick it.', 'ok');
+};
+$('copy').onclick = function () {
+  var txt = JSON.stringify(exportObj(), null, 2);
+  (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(
+    function () { setStatus('JSON copied to the clipboard.', 'ok'); },
+    function () { setStatus("Couldn't copy. Use Export .json instead.", 'warn'); });
+};
+
+// ---- loading ----
+function loadImage(src) {
+  return new Promise(function (res, rej) {
+    var im = new Image();
+    im.onload = function () { res(im); };
+    im.onerror = function () { rej(new Error('image failed to load')); };
+    im.src = src;
+  });
+}
+function pixels(im) {
+  var c = document.createElement('canvas'); c.width = im.naturalWidth || im.width; c.height = im.naturalHeight || im.height;
+  var g = c.getContext('2d'); g.drawImage(im, 0, 0);
+  return g.getImageData(0, 0, c.width, c.height);
+}
+function analyse(im) {
+  var d = pixels(im), cal = GunzDetect.calibrate(d.data, d.width, d.height);
+  if (!cal.ok) return null;
+  return GunzDetect.detect(d.data, d.width, d.height, { calibration: cal });
+}
+function useResult(im, res, label) {
+  S.img = im; S.cal = res.calibration; S.bunkers = res.bunkers; S.sel = -1; S.undo = [];
+  refresh(); resize();
+  setStatus('Found ' + res.bunkers.length + ' bunkers' + (label ? ' in ' + label : '') +
+    '. Check each one (types and facing are best guesses), then Export.', 'ok');
+}
+
+// Work out what a file really is from its first bytes (the name/extension can lie).
+async function sniff(f) {
+  var b = new Uint8Array(await f.slice(0, 64).arrayBuffer());
+  var txt = new TextDecoder('utf-8', { fatal: false }).decode(b).trim().toLowerCase();
+  if (f.size === 0) return 'an empty file (0 bytes)';
+  if (b[0] === 0xFF && b[1] === 0xD8) return 'JPEG';
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47) return 'PNG';
+  if (txt.indexOf('riff') === 0 && txt.indexOf('webp') > 0) return 'WEBP';
+  if (txt.indexOf('<!doctype') === 0 || txt.indexOf('<html') === 0 || txt.indexOf('<') === 0) return 'a web page (HTML), not a picture';
+  if (txt.indexOf('{') === 0) return 'a text/JSON file, not a picture';
+  if (txt.slice(4, 12).indexOf('ftyp') === 0) return 'HEIC/AVIF';
+  return 'an unknown file type';
+}
+// Decode a picture file, trying two different browser decoders.
+async function decodeFile(f) {
+  try { return await loadImage(URL.createObjectURL(f)); } catch (e) { /* try the next way */ }
+  if (window.createImageBitmap) {
+    try { return await createImageBitmap(f); } catch (e) { /* fall through */ }
+  }
+  var kind = await sniff(f);
+  var msg = "Couldn't read " + f.name + ' (' + Math.round(f.size / 1024) + ' KB). It is ' + kind + '.';
+  if (/web page|empty|text/.test(kind)) {
+    msg += ' The download didn\'t save the actual picture. Try this instead: click Download so the picture opens in its own tab, then right-click the picture itself → Save image as… (or Copy image, then press Ctrl+V here).';
+  } else {
+    msg += ' Try opening it in Paint and saving it as PNG, or right-click the picture on GunzUp → Copy image, then press Ctrl+V here.';
+  }
+  throw new Error(msg);
+}
+async function openFile(f) {
+  if (!f) return;
+  try {
+    setStatus('Reading ' + f.name + '…');
+    var im = await decodeFile(f);
+    await new Promise(function (r) { setTimeout(r, 0); });
+    var res = analyse(im);
+    if (!res) { setStatus("That picture doesn't look like GunzUp's top-down render (the white one with the 150 × 120 ft grid). The 3D views can't be read.", 'err'); return; }
+    $('name').value = (f.name || 'gunzup-layout').replace(/\.[^.]+$/, '').replace(/_\d+$/, '');
+    useResult(im, res, f.name);
+  } catch (e) { setStatus(e.message, 'err'); }
+}
+$('file').onchange = function () { openFile(this.files[0]); this.value = ''; };
+['dragenter', 'dragover'].forEach(function (ev) {
+  window.addEventListener(ev, function (e) { e.preventDefault(); document.body.classList.add('dragover'); });
+});
+['dragleave', 'drop'].forEach(function (ev) {
+  window.addEventListener(ev, function (e) { e.preventDefault(); if (ev === 'drop' || e.target === document.documentElement || !e.relatedTarget) document.body.classList.remove('dragover'); });
+});
+window.addEventListener('drop', function (e) { var f = e.dataTransfer && e.dataTransfer.files[0]; if (f) openFile(f); });
+window.addEventListener('paste', function (e) {
+  var items = (e.clipboardData && e.clipboardData.items) || [];
+  for (var i = 0; i < items.length; i++) if (items[i].type.indexOf('image') === 0) { openFile(items[i].getAsFile()); break; }
+});
+
+window.addEventListener('resize', resize);
+fillTypeSelects(); resize(); refresh();
+</script>
+</body>
+</html>
