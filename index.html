@@ -432,6 +432,10 @@
       // Upright cans lean away from the camera in GunzUp's overhead render, so their dome
       // top ends up at one end of the shape. A W's top runs along its whole length.
       if (m.fill >= 0.95 && m.endRatio >= 0.9) t = 'BRICK2022';     // crisp rectangle
+      // big lying wedges (corner pieces): wide, with a hollowed-out outline
+      else if (L >= 8 && W >= 5.5 && m.fill < 0.7 && m.darkFrac <= 0.5) t = 'TEMPLE';
+      // upright wing: top slightly off-centre like a can, but square ends instead of a dome
+      else if (m.accentOffset >= 0.1 && m.accentOffset < 0.16 && m.endRatio >= 0.74 && m.darkFrac >= 0.35) t = 'WING2022_UPRIGHT';
       else if (m.accentOffset >= 0.14) t = 'CAN';
       else if (L >= 7.5 && ar >= 1.75 && m.fill < 0.82 && m.darkFrac >= 0.2) t = 'MINI_W';
       else if (m.accentOffset >= 0.08 && ar < 1.35) t = 'CAN';
@@ -445,6 +449,7 @@
     if (t === 'PLUS') rot = plusRotation(cells, gw, m);
     else if (t === 'TORIDO' || t === 'SMALL_TORIDO') rot = doritoRotation(cells, gw, m);
     else if (t === 'CAN' || t === 'BOX' || t === 'SMALL_BOX' || t === 'TEMPLE' || t === 'PYLON') rot = 0;
+    else if (t === 'WING2022_UPRIGHT') rot = 270;
     else rot = rotForAxis(t, m.angDeg);
     var out = { type: t, xFt: m.cx, yFt: m.cy, rot: rot };
     if (typeof globalThis !== 'undefined' && globalThis.__GZ_DEBUG) out.f = [+L.toFixed(1), +W.toFixed(1), +m.fill.toFixed(2), +m.darkFrac.toFixed(2), +m.endRatio.toFixed(2), m.blobs, +m.accentFill.toFixed(2), +m.accentOffset.toFixed(2)];
