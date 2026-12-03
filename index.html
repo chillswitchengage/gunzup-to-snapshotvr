@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <!--
-  GunzUp to SnapshotVR converter  v1.6
+  GunzUp to SnapshotVR converter  v1.8
   Version history:
+  v1.8  Bunkers drawn as built-in shapes (no longer loaded from snapshotvr.com)
+  v1.7  Permanent Stop adding button; Esc always leaves add mode
   v1.6  Upright wings under snakes detected as Wing Upright; corner wedges as Temples
   v1.5  Small one-colour posts detected as Pins
   v1.4  Start markers at each end are skipped; big corner wedges are Temples
@@ -13,7 +15,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>GunzUp → SnapshotVR v1.6</title>
+<title>GunzUp → SnapshotVR v1.8</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root { --bg:#15171a; --panel:#1f2226; --line:#33373d; --text:#e8e8e8; --dim:#9aa0a6; --accent:#0095da; --warn:#ffb020; --bad:#ff5d5d; }
@@ -32,6 +34,8 @@
   button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
   button.primary:hover { background:#00a8f5; }
   button:disabled { opacity:.45; cursor:default; }
+  #stopAdd.on { background:#c0392b; border-color:#e74c3c; color:#fff; font-weight:600; }
+  #stopAdd.on:hover { background:#d94435; }
   #status { padding:6px 14px; font-size:13px; color:var(--dim); border-bottom:1px solid var(--line); min-height:30px; }
   #status.err { color:var(--bad); } #status.warn { color:var(--warn); } #status.ok { color:#7ddc8a; }
   main { flex:1; display:flex; min-height:0; }
@@ -55,7 +59,7 @@
 </head>
 <body>
 <header>
-  <h1>GunzUp <span>→</span> SnapshotVR <small id="ver" title="v1.6: Upright wings under snakes detected as Wing Upright; corner wedges as Temples&#10;v1.5: Small one-colour posts detected as Pins&#10;v1.4: Start markers at each end are skipped; big corner wedges are Temples&#10;v1.3: GunzUp W pieces detected as Mini W&#10;v1.2: Better Temple and Can detection&#10;v1.1: Second image decoder, clearer errors, Ctrl+V paste&#10;v1.0: Single-file app: open a top-down render, edit, export .json">v1.6</small></h1>
+  <h1>GunzUp <span>→</span> SnapshotVR <small id="ver" title="v1.8: Bunkers drawn as built-in shapes (no longer loaded from snapshotvr.com)&#10;v1.7: Permanent Stop adding button; Esc always leaves add mode&#10;v1.6: Upright wings under snakes detected as Wing Upright; corner wedges as Temples&#10;v1.5: Small one-colour posts detected as Pins&#10;v1.4: Start markers at each end are skipped; big corner wedges are Temples&#10;v1.3: GunzUp W pieces detected as Mini W&#10;v1.2: Better Temple and Can detection&#10;v1.1: Second image decoder, clearer errors, Ctrl+V paste&#10;v1.0: Single-file app: open a top-down render, edit, export .json">v1.8</small></h1>
   <label class="btn primary-btn" title="Choose GunzUp's top-down render saved on your computer">Open image…<input id="file" type="file" accept="image/*,.jpg,.jpeg,.jfif,.png,.webp" hidden></label>
   <span class="muted">or drag the picture here, or copy it on GunzUp and press Ctrl+V</span>
 </header>
@@ -101,6 +105,8 @@
     <section>
       <h3>Add bunker</h3>
       <div class="row"><select id="addType"><option value="">— choose, then click the field —</option></select></div>
+      <div class="row" style="margin-top:6px"><button id="stopAdd" disabled title="Stop placing bunkers (Esc)">■ Stop adding</button></div>
+      <p class="muted" id="addHint" style="margin:6px 0 0">Pick a bunker, then click the field to place it. You can place several.</p>
     </section>
 
     <section>
@@ -611,7 +617,7 @@
 <script>
 'use strict';
 // ---- SnapshotVR bunker catalogue (from snapshotvr.com/field-editor) ----
-var APP_VERSION = '1.6';
+var APP_VERSION = '1.8';
 var TYPES = [
   ['BOX','Box'],['SMALL_BOX','Small Box'],['CAN','Can'],['GIANT_BRICK','Giant Brick'],['TORIDO','Dorito'],
   ['SMALL_TORIDO','Small Dorito'],['CAKE','Cake'],['TALL_CAKE','Tall Cake'],['SNAKE_BEAM','Snake'],['TEMPLE','Temple'],
@@ -643,23 +649,10 @@ var S = { img:null, cal:null, bunkers:[], sel:-1, addType:'', undo:[], layouts:[
 var $ = function (id) { return document.getElementById(id); };
 var cv = $('cv'), ctx = cv.getContext('2d');
 var view = { s:1, ox:0, oy:0 };
-var sprites = {};
 
 function setStatus(msg, cls) { var el = $('status'); el.textContent = msg; el.className = cls || ''; }
 function tileset() { return $('tileset').value; }
 function sizeOf(t) { var tab = tileset() === 'ORIGINAL' ? SIZE_ORIG : SIZE_AIR; return tab[t] || SIZE_AIR[t] || SIZE_ORIG[t] || [4,4]; }
-function sprite(t) {
-  var ts = tileset(), key = ts + '/' + t;
-  if (ts === 'ORIGINAL' && AIR_ONLY[t]) key = 'AIR_NXL/' + t;
-  if (ts !== 'ORIGINAL' && ORIGINAL_ONLY[t]) key = 'ORIGINAL/' + t;
-  if (!(key in sprites)) {
-    var im = new Image(); sprites[key] = null;
-    im.onload = function () { sprites[key] = im; draw(); };
-    var p = key.split('/');
-    im.src = 'https://snapshotvr.com/sprites/' + p[0] + '/' + p[1] + '.png';
-  }
-  return sprites[key];
-}
 
 function fillTypeSelects() {
   var ts = tileset();
@@ -727,14 +720,71 @@ function draw() {
   }
 }
 function line(x1, y1, x2, y2, c) { ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+// Built-in top-down shapes (drawn at rotation 0, same orientation as the SnapshotVR editor's sprites).
+var BODY = '#f2552c', TOP = '#2aa6f0', EDGE = 'rgba(255,255,255,.9)';
+function rr(x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function poly(pts) { ctx.beginPath(); pts.forEach(function (q, i) { i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }); ctx.closePath(); }
+function shapePath(t, w, h) {
+  var x = -w / 2, y = -h / 2, m = Math.min(w, h);
+  switch (t) {
+    case 'CAN': case 'PYLON': case 'SILO': case 'CONE': case 'COLUMN':
+      ctx.beginPath(); ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2); return;
+    case 'TORIDO': case 'SMALL_TORIDO': case 'PRISM':            // flat side up, point down
+      poly([[x, y], [-x, y], [0, -y]]); return;
+    case 'SNAKE_BEAM':
+      rr(x, y, w, h, m / 2); return;
+    case 'PLUS': {
+      var a = m * 0.17;
+      poly([[-a, y], [a, y], [a, -a], [-x, -a], [-x, a], [a, a], [a, -y], [-a, -y], [-a, a], [x, a], [x, -a], [-a, -a]]); return; }
+    case 'X': case 'MINI_X': {
+      var t2 = h * 0.22;
+      ctx.beginPath();
+      ctx.moveTo(x, y); ctx.lineTo(x + t2, y); ctx.lineTo(0, -t2 * 0.6); ctx.lineTo(-x - t2, y); ctx.lineTo(-x, y);
+      ctx.lineTo(t2 * 0.9, 0); ctx.lineTo(-x, -y); ctx.lineTo(-x - t2, -y); ctx.lineTo(0, t2 * 0.6); ctx.lineTo(x + t2, -y);
+      ctx.lineTo(x, -y); ctx.lineTo(-t2 * 0.9, 0); ctx.closePath(); return; }
+    case 'A': case 'MINI_A':                                     // pointed ends
+      poly([[x, 0], [x + h * 0.6, y], [-x - h * 0.6, y], [-x, 0], [-x - h * 0.6, -y], [x + h * 0.6, -y]]); return;
+    case 'W': case 'MINI_W':                                     // bumpy pill
+      rr(x, y, w, h, h / 2); return;
+    case 'WING2022': case 'GIANT_WING':                          // taper on the right
+      poly([[x, y], [-x, y + h * 0.3], [-x, -y - h * 0.3], [x, -y]]); return;
+    case 'WING2022_UPRIGHT': case 'GIANT_WING_FLAT':             // taper on the left
+      poly([[x, y + h * 0.3], [-x, y], [-x, -y], [x, -y - h * 0.3]]); return;
+    case 'CARWASH':
+      poly([[x, y], [-x, y], [-x, -y], [w * 0.15, -y], [w * 0.15, h * 0.1], [-w * 0.15, h * 0.1], [-w * 0.15, -y], [x, -y]]); return;
+    default:                                                     // boxes, bricks, temples, cakes
+      rr(x, y, w, h, m * 0.18);
+  }
+}
+function drawShape(t, w, h) {
+  shapePath(t, w, h);
+  ctx.fillStyle = BODY; ctx.fill();
+  // little top details so similar footprints are easy to tell apart
+  ctx.fillStyle = TOP;
+  var m = Math.min(w, h);
+  if (t === 'TEMPLE' || t === 'AZTEC') { rr(-m * 0.22, -m * 0.22, m * 0.44, m * 0.44, m * 0.06); ctx.fill(); }
+  else if (t === 'CAKE' || t === 'TALL_CAKE') { ctx.beginPath(); ctx.arc(0, 0, m * 0.28, 0, Math.PI * 2); ctx.fill(); }
+  else if (t === 'CAN' || t === 'SILO') { ctx.beginPath(); ctx.ellipse(0, 0, w * 0.28, h * 0.28, 0, 0, Math.PI * 2); ctx.fill(); }
+  else if (t === 'BOX' || t === 'SMALL_BOX' || t === 'GIANT_BRICK') { rr(-w * 0.36, -h * 0.36, w * 0.72, h * 0.72, m * 0.12); ctx.fill(); }
+  else if (t === 'W' || t === 'MINI_W') {
+    ctx.strokeStyle = TOP; ctx.lineWidth = Math.max(1, m * 0.12);
+    [-0.17, 0.17].forEach(function (f) { ctx.beginPath(); ctx.moveTo(w * f, -h / 2 + 1); ctx.lineTo(w * f, h / 2 - 1); ctx.stroke(); });
+  }
+  else if (t === 'A' || t === 'MINI_A') { ctx.strokeStyle = TOP; ctx.lineWidth = Math.max(1, m * 0.15); ctx.beginPath(); ctx.moveTo(-w / 2 + h * 0.4, 0); ctx.lineTo(w / 2 - h * 0.4, 0); ctx.stroke(); }
+  else if (t === 'TORIDO' || t === 'SMALL_TORIDO') { poly([[-w * 0.3, -h / 2], [w * 0.3, -h / 2], [0, -h * 0.1]]); ctx.fill(); }
+  shapePath(t, w, h);
+  ctx.lineWidth = 1; ctx.strokeStyle = EDGE; ctx.stroke();
+}
 function drawBunker(b, selected) {
-  var p = toScreen(b.xFt, b.yFt), sz = sizeOf(b.type), w = sz[0] * view.s, h = sz[1] * view.s, im = sprite(b.type);
+  var p = toScreen(b.xFt, b.yFt), sz = sizeOf(b.type), w = sz[0] * view.s, h = sz[1] * view.s;
   ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(b.rot * Math.PI / 180);
-  if (im) ctx.drawImage(im, -w / 2, -h / 2, w, h);
-  else { ctx.fillStyle = 'rgba(32,96,168,.85)'; ctx.fillRect(-w / 2, -h / 2, w, h); }
-  ctx.lineWidth = selected ? 2.5 : 1;
-  ctx.strokeStyle = selected ? '#ffcc00' : 'rgba(255,255,255,.55)';
-  ctx.strokeRect(-w / 2, -h / 2, w, h);
+  ctx.globalAlpha = 0.92;
+  drawShape(b.type, w, h);
+  ctx.globalAlpha = 1;
+  if (selected) {
+    shapePath(b.type, w, h); ctx.lineWidth = 3; ctx.strokeStyle = '#ffcc00'; ctx.stroke();
+    ctx.setLineDash([4, 3]); ctx.lineWidth = 1; ctx.strokeRect(-w / 2 - 2, -h / 2 - 2, w + 4, h + 4); ctx.setLineDash([]);
+  }
   ctx.restore();
 }
 
@@ -753,6 +803,9 @@ function hit(fx, fy) {
 function refresh() {
   var has = !!S.cal;
   ['export', 'copy', 'mirL', 'mirR'].forEach(function (id) { $(id).disabled = !has || (id !== 'mirL' && id !== 'mirR' && !S.bunkers.length); });
+  var adding = !!S.addType;
+  $('stopAdd').disabled = !adding; $('stopAdd').classList.toggle('on', adding);
+  $('addHint').textContent = adding ? 'Placing: ' + (NAME[S.addType] || S.addType) + '. Click the field for each one.' : 'Pick a bunker, then click the field to place it. You can place several.';
   var b = S.bunkers[S.sel];
   $('sel').hidden = !b;
   if (b) {
@@ -800,6 +853,7 @@ function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 // ---- keyboard ----
 window.addEventListener('keydown', function (e) {
   var tag = (document.activeElement && document.activeElement.tagName) || '';
+  if (e.key === 'Escape' && S.addType) { if (document.activeElement) document.activeElement.blur(); stopAdding(); return; }
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
   var b = S.bunkers[S.sel];
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
@@ -808,7 +862,7 @@ window.addEventListener('keydown', function (e) {
     S.bunkers.push({ type: b.type, xFt: clamp(b.xFt + 3, 0, 150), yFt: clamp(b.yFt + 3, 0, 120), rot: b.rot });
     S.sel = S.bunkers.length - 1; refresh(); return;
   }
-  if (e.key === 'Escape') { S.sel = -1; S.addType = ''; $('addType').value = ''; refresh(); return; }
+  if (e.key === 'Escape') { S.sel = -1; if (S.addType) stopAdding(); else refresh(); return; }
   if (!b) return;
   if (e.key === 'r' || e.key === 'R') { rotateSel(e.shiftKey ? -15 : 15); e.preventDefault(); }
   else if (e.key === 'Delete' || e.key === 'Backspace') { deleteSel(); e.preventDefault(); }
@@ -829,7 +883,19 @@ $('rotR').onclick = function () { rotateSel(15); };
 $('del').onclick = deleteSel;
 $('selRot').onchange = function () { var b = S.bunkers[S.sel]; if (!b) return; snapshot(); b.rot = ((+this.value || 0) % 360 + 360) % 360; refresh(); };
 $('selType').onchange = function () { var b = S.bunkers[S.sel]; if (!b) return; snapshot(); b.type = this.value; refresh(); };
-$('addType').onchange = function () { S.addType = this.value; S.sel = -1; refresh(); if (this.value) setStatus('Click on the field to place a ' + NAME[this.value] + '. Press Esc when done.'); };
+function stopAdding() {
+  if (!S.addType) return;
+  S.addType = ''; $('addType').value = ''; cv.style.cursor = 'default';
+  setStatus('Stopped adding bunkers.');
+  refresh();
+}
+$('addType').onchange = function () {
+  S.addType = this.value; S.sel = -1;
+  this.blur();   // give keyboard focus back to the page so Esc works
+  refresh();
+  if (this.value) setStatus('Click on the field to place a ' + NAME[this.value] + '. Press Stop adding (or Esc) when done.');
+};
+$('stopAdd').onclick = stopAdding;
 $('opacity').oninput = draw; $('labels').onchange = draw;
 $('tileset').onchange = function () { fillTypeSelects(); refresh(); };
 
